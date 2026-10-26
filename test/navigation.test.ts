@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backward, forward, nextPage, nextWork, prevPage, prevWork, type NavContext } from "../src/core/navigation";
+import { backward, firstPage, forward, nextPage, nextWork, prevPage, prevWork, type NavContext } from "../src/core/navigation";
 import type { Cursor, FolderMode, Library } from "../src/core/types";
 
 const library: Library = {
@@ -17,6 +17,17 @@ function ctx(modes: Record<string, FolderMode> = {}, randomPage = () => 1, libra
     randomPage,
     libraryRandom,
     randomAnywhere: () => ({ work: 1, page: 1, step: 0 }),
+    isHiddenPage: () => false,
+    isHiddenWork: () => false,
+  };
+}
+
+/** 飛ばすページ・作品を指定した ctx */
+function hiding(pages: Record<string, number[]> = {}, works: string[] = []): NavContext {
+  return {
+    ...ctx(),
+    isHiddenPage: (w, p) => pages[w.path]?.includes(p) ?? false,
+    isHiddenWork: (w) => works.includes(w.path),
   };
 }
 
@@ -100,5 +111,32 @@ describe("ライブラリ全体ランダム", () => {
   it("前の作品 / 次の作品は順番どおり", () => {
     expect(nextWork(c, at(0, 2, 0))).toEqual(at(1, 0, 0));
     expect(prevWork(c, at(1, 0, 0))).toEqual(at(0, 0, 0));
+  });
+});
+
+describe("飛ばすページ・作品", () => {
+  it("順送りは飛ばすページを通らない", () => {
+    const c = hiding({ "/lib/a": [1] });
+    expect(forward(c, at(0, 0, 0), 1)).toEqual(at(0, 2, 0));
+    expect(backward(c, at(0, 2, 0))).toEqual({ work: 0, page: 0, step: Number.POSITIVE_INFINITY });
+    expect(nextPage(c, at(0, 0, 0))).toEqual(at(0, 2, 0));
+    expect(prevPage(c, at(0, 2, 0))).toEqual(at(0, 0, 0));
+  });
+  it("作品の残りが全部飛ばすページなら次の作品へ", () => {
+    const c = hiding({ "/lib/a": [1, 2] });
+    expect(forward(c, at(0, 0, 0), 1)).toEqual(at(1, 0, 0));
+  });
+  it("飛ばす作品は次の作品 / 前の作品でも通らない。先頭ページも飛ばしていないページから", () => {
+    const c = hiding({ "/lib/b": [0] }, []);
+    expect(nextWork(c, at(0, 0, 0))).toEqual(at(1, 1, 0));
+    expect(firstPage(c, at(1, 1, 0))).toEqual(at(1, 1, 0));
+    const h = hiding({}, ["/lib/b"]);
+    expect(nextWork(h, at(0, 0, 0))).toBeNull();
+    expect(forward(h, at(0, 2, 0), 1)).toBeNull();
+    expect(prevWork(h, at(1, 0, 0))).toEqual(at(0, 0, 0));
+  });
+  it("全ページを飛ばした作品は、作品として飛ばす", () => {
+    const c = hiding({ "/lib/b": [0, 1] });
+    expect(nextWork(c, at(0, 0, 0))).toBeNull();
   });
 });

@@ -17,6 +17,12 @@ export type Action =
   | "toggle-mode"
   | "toggle-library-random"
   | "toggle-favorite"
+  | "toggle-hide-page"
+  | "toggle-hide-work"
+  | "toggle-split"
+  | "add-to-set"
+  | "edit-set"
+  | "reload-library"
   | "open-list"
   | "cycle-sort"
   | "toggle-view"
@@ -69,6 +75,12 @@ export const KEY_BINDINGS: KeyBinding[] = [
   { action: "toggle-library-random", codes: ["r"], keys: ["R"], label: "ライブラリ全体からランダムに見る 入 / 切" },
   { action: "toggle-mode", codes: ["m"], keys: ["M"], label: "この作品を 順番 / ランダム 切替" },
   { action: "toggle-favorite", codes: ["s"], keys: ["S"], label: "このページをお気に入りに 付ける / 外す" },
+  { action: "toggle-hide-page", codes: ["e"], keys: ["E"], label: "このページを飛ばす / 戻す" },
+  { action: "toggle-hide-work", codes: ["Delete"], keys: ["Delete"], label: "この作品を飛ばす / 戻す(一覧の「飛ばした作品も表示」で確認)" },
+  { action: "toggle-split", codes: ["w"], keys: ["W"], label: "この作品の横長ページを 右半分 → 左半分 に分けて見る 入 / 切" },
+  { action: "add-to-set", codes: ["c"], keys: ["C"], label: "今見ているページをセットに足す(新しいセットも作れる)" },
+  { action: "edit-set", codes: ["b"], keys: ["B"], label: "このセットを編集(並べ替え・削除・題名)" },
+  { action: "reload-library", codes: ["F5"], keys: ["F5"], label: "ライブラリを読み直す(フォルダやセットの JSON を直したとき)" },
   { action: "faster", codes: ["]", "+"], keys: ["]", "+"], label: "速くする" },
   { action: "slower", codes: ["[", "-"], keys: ["[", "-"], label: "遅くする" },
   { action: "zoom-in", codes: ["z"], keys: ["Z"], label: "拡大" },

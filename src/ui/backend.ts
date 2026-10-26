@@ -26,6 +26,10 @@ export const backend = {
   loadSettings: () => invoke<unknown>("load_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   startupArgs: () => invoke<string[]>("startup_args"),
+  /** セットの定義(*.set.json)を書く */
+  writeSetFile: (path: string, text: string) => invoke<void>("write_set_file", { path, text }),
+  /** セットの定義(*.set.json)を消す。元の画像は消さない */
+  deleteSetFile: (path: string) => invoke<void>("delete_set_file", { path }),
   /** data/pageboy.log に 1 行追記する */
   log: (text: string) => invoke<void>("log_message", { text }),
 };

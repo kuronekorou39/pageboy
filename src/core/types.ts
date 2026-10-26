@@ -13,6 +13,8 @@ export interface Work {
   author: string | null;
   pages: string[];
   date: number | null;
+  /** セット(複数のフォルダから集めた作品)なら、その定義ファイルのパス。path も同じ値 */
+  setFile?: string;
 }
 
 export interface Library {
@@ -24,6 +26,8 @@ export interface Library {
 export interface RawLibrary {
   root: string;
   works: { path: string; name: string; pages: string[]; modified: number | null }[];
+  /** 見つかった *.set.json。中身の解釈は core/sets.ts */
+  sets?: { path: string; text: string }[];
 }
 
 export interface Size {

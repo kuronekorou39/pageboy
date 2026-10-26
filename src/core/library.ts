@@ -1,3 +1,4 @@
+import { buildSets, type SetError } from "./sets";
 import type { Cursor, Library, RawLibrary, Work } from "./types";
 
 const collator = new Intl.Collator(["ja", "en"], { numeric: true, sensitivity: "base" });
@@ -47,17 +48,20 @@ export function dateFromName(name: string): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-/** Rust から受け取った走査結果に作者と日付を付け、名前順に並べる(表示順は sortWorks で決める) */
-export function buildLibrary(raw: RawLibrary): Library {
-  const works: Work[] = raw.works
-    .map((w) => ({
-      path: w.path,
-      ...parseWorkName(w.path, raw.root),
-      pages: [...w.pages].sort((a, b) => naturalCompare(basename(a), basename(b))),
-      date: dateFromName(basename(w.path)) ?? (w.modified ? w.modified * 1000 : null),
-    }))
-    .sort((a, b) => naturalCompare(a.path, b.path));
-  return { root: raw.root, works };
+/**
+ * Rust から受け取った走査結果に作者と日付を付け、セット(*.set.json)を組み立てて加え、
+ * 名前順に並べる(表示順は sortWorks で決める)。壊れたセットは errors に入れる
+ */
+export function buildLibrary(raw: RawLibrary): Library & { errors: SetError[] } {
+  const works: Work[] = raw.works.map((w) => ({
+    path: w.path,
+    ...parseWorkName(w.path, raw.root),
+    pages: [...w.pages].sort((a, b) => naturalCompare(basename(a), basename(b))),
+    date: dateFromName(basename(w.path)) ?? (w.modified ? w.modified * 1000 : null),
+  }));
+  const { sets, errors } = buildSets(raw.sets ?? [], works);
+  const all = [...works, ...sets].sort((a, b) => naturalCompare(a.path, b.path));
+  return { root: raw.root, works: all, errors };
 }
 
 /** 作品の並び順。newest / oldest は日付、name はパスの自然順 */
@@ -104,6 +108,7 @@ export function matchesQuery(work: Work, query: string): boolean {
 
 /**
  * ライブラリ全体のページを 1 本の通し番号で扱う(ライブラリ全体ランダム用)。
+ * visible が false のページ(飛ばすページ、飛ばす作品)は数に入れない。
  * total は全ページ数、locate は通し番号 → カーソル、indexOf はその逆
  */
 export interface PageIndex {
@@ -112,25 +117,36 @@ export interface PageIndex {
   indexOf: (cur: Cursor) => number;
 }
 
-export function pageIndex(library: Library): PageIndex {
+export function pageIndex(library: Library, visible: (work: Work, page: number) => boolean = () => true): PageIndex {
   const starts: number[] = [];
+  const lists: number[][] = [];
   let total = 0;
   for (const w of library.works) {
+    const pages: number[] = [];
+    for (let p = 0; p < w.pages.length; p++) if (visible(w, p)) pages.push(p);
     starts.push(total);
-    total += w.pages.length;
+    lists.push(pages);
+    total += pages.length;
   }
   return {
     total,
     locate: (i) => {
+      // ends[w] = その作品までの累計。i を含む最初の作品を二分探索で探す
       let lo = 0;
       let hi = starts.length - 1;
       while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (starts[mid]! <= i) lo = mid;
-        else hi = mid - 1;
+        const mid = (lo + hi) >> 1;
+        if (starts[mid]! + lists[mid]!.length > i) hi = mid;
+        else lo = mid + 1;
       }
-      return { work: lo, page: i - starts[lo]!, step: 0 };
+      return { work: lo, page: lists[lo]?.[i - starts[lo]!] ?? 0, step: 0 };
     },
-    indexOf: (cur) => (starts[cur.work] ?? 0) + cur.page,
+    indexOf: (cur) => {
+      const pages = lists[cur.work] ?? [];
+      let k = pages.indexOf(cur.page);
+      if (k < 0) k = pages.findIndex((p) => p > cur.page);
+      if (k < 0) k = pages.length;
+      return (starts[cur.work] ?? 0) + k;
+    },
   };
 }

@@ -9,7 +9,11 @@ import {
   isFavorite,
   parseSettings,
   slower,
+  isHiddenPage,
+  isHiddenWork,
   toggleFavorite,
+  toggleHiddenPage,
+  toggleHiddenWork,
   zoomIn,
 } from "../src/core/settings";
 
@@ -80,5 +84,24 @@ describe("toggleFavorite", () => {
     s = toggleFavorite(toggleFavorite(s, "/a", 0), "/a", 2);
     expect(s.favorites["/a"]).toBeUndefined();
     expect(DEFAULT_SETTINGS.favorites).toEqual({}); // 元の設定は変えない
+  });
+});
+
+describe("飛ばすページ・作品と見開き分割", () => {
+  it("読み込み: hiddenPages はお気に入りと同じ形、hiddenWorks は文字列だけ、splitSpreads は false のときだけ切", () => {
+    const s = parseSettings({ hiddenPages: { "/a": [2, 2, 0] }, hiddenWorks: ["/x", 3, "/x", ""], splitSpreads: false });
+    expect(s.hiddenPages).toEqual({ "/a": [0, 2] });
+    expect(s.hiddenWorks).toEqual(["/x"]);
+    expect(s.splitSpreads).toBe(false);
+    expect(parseSettings({}).splitSpreads).toBe(true);
+  });
+  it("付け外し", () => {
+    let s = toggleHiddenPage(DEFAULT_SETTINGS, "/a", 1);
+    expect(isHiddenPage(s, "/a", 1)).toBe(true);
+    s = toggleHiddenPage(s, "/a", 1);
+    expect(s.hiddenPages["/a"]).toBeUndefined();
+    s = toggleHiddenWork(s, "/w");
+    expect(isHiddenWork(s, "/w")).toBe(true);
+    expect(isHiddenWork(toggleHiddenWork(s, "/w"), "/w")).toBe(false);
   });
 });

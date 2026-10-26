@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampStep, layoutSteps } from "../src/core/steps";
+import { clampStep, layoutSteps, stepOffsets } from "../src/core/steps";
 
 const page = { width: 4488, height: 6260 }; // B5 比率のページ
 const screen = { width: 1920, height: 1080 };
@@ -47,5 +47,13 @@ describe("clampStep", () => {
     expect(clampStep(-1, 3)).toBe(0);
     expect(clampStep(7, 3)).toBe(2);
     expect(clampStep(1, 3)).toBe(1);
+  });
+});
+
+describe("stepOffsets", () => {
+  it("描いた高さと画面高さから、同じステップを返す", () => {
+    const l = layoutSteps(page, screen, 1, 0.15);
+    expect(stepOffsets(l.drawHeight, screen.height, 0.15)).toEqual(l.offsets);
+    expect(stepOffsets(500, 1080, 0.15)).toEqual([0]);
   });
 });

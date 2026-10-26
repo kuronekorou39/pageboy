@@ -10,21 +10,24 @@ export interface StepLayout {
 }
 
 /**
- * ページを横幅フィット × zoom で描いたときの、縦方向のステップ位置を求める。
- * 画面に収まるなら 1 ステップ。収まらないなら、画面高さ × (1 - overlap) 刻みで必要な数に等分する。
+ * 高さ drawHeight(画面 px)のものを、画面高さで割って送るときの各ステップのずらし量。
+ * 画面に収まるなら 1 ステップ。収まらないなら、画面高さ × (1 - overlap) 刻みで必要な数に等分する
+ * (最後だけ短くならないようにする)。
  */
+export function stepOffsets(drawHeight: number, viewportHeight: number, overlap: number): number[] {
+  const travel = Math.max(0, drawHeight - viewportHeight);
+  if (travel <= 0.5) return [0];
+  const stride = viewportHeight * (1 - overlap);
+  const count = Math.ceil(travel / stride) + 1;
+  return Array.from({ length: count }, (_, i) => (travel * i) / (count - 1));
+}
+
+/** ページを横幅フィット × zoom で描いたときの、縦方向のステップ位置を求める */
 export function layoutSteps(image: Size, viewport: Size, zoom: number, overlap: number): StepLayout {
   const scale = (viewport.width * zoom) / image.width;
   const drawWidth = image.width * scale;
   const drawHeight = image.height * scale;
-  const travel = Math.max(0, drawHeight - viewport.height);
-  if (travel <= 0.5) {
-    return { scale, drawWidth, drawHeight, offsets: [0] };
-  }
-  const stride = viewport.height * (1 - overlap);
-  const count = Math.ceil(travel / stride) + 1;
-  const offsets = Array.from({ length: count }, (_, i) => (travel * i) / (count - 1));
-  return { scale, drawWidth, drawHeight, offsets };
+  return { scale, drawWidth, drawHeight, offsets: stepOffsets(drawHeight, viewport.height, overlap) };
 }
 
 /** Infinity や範囲外のステップを実際の番号に収める */

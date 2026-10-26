@@ -109,4 +109,14 @@ describe("pageIndex", () => {
     expect(idx.locate(5)).toEqual({ work: 2, page: 1, step: 0 });
     expect(idx.indexOf({ work: 2, page: 1, step: 7 })).toBe(5);
   });
+  it("見せないページは数に入れない。作品ごと空になっても往復できる", () => {
+    const lib = { root: "/r", works: [w("/r/a", null, 3), w("/r/b", null, 1), w("/r/c", null, 2)] };
+    const i2 = pageIndex(lib, (work, p) => !(work.path === "/r/a" && p === 1) && work.path !== "/r/b");
+    expect(i2.total).toBe(4);
+    expect(i2.locate(1)).toEqual({ work: 0, page: 2, step: 0 });
+    expect(i2.locate(2)).toEqual({ work: 2, page: 0, step: 0 });
+    expect(i2.locate(3)).toEqual({ work: 2, page: 1, step: 0 });
+    expect(i2.indexOf({ work: 0, page: 1, step: 0 })).toBe(1); // 見せないページは次の見せるページの位置
+    expect(i2.indexOf({ work: 1, page: 0, step: 0 })).toBe(2);
+  });
 });

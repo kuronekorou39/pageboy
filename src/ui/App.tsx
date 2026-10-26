@@ -1,7 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { actionForKey, type Action } from "../core/keymap";
-import { SORT_LABELS, buildLibrary, findWorkIndex, nextSortOrder, pageIndex, sortWorks, type SortOrder } from "../core/library";
+import { SORT_LABELS, basename, buildLibrary, dirname, findWorkIndex, nextSortOrder, pageIndex, sortWorks, type SortOrder } from "../core/library";
+import { addPageToSetText, folderRef, rewriteSetText } from "../core/sets";
 import {
   backward,
   firstPage,
@@ -19,46 +20,55 @@ import {
   favoriteCount,
   folderState,
   isFavorite,
+  isHiddenPage,
+  isHiddenWork,
   parseSettings,
   slower,
+  splitSpreadsFor,
   toggleFavorite,
+  toggleHiddenPage,
+  toggleHiddenWork,
   toggleMode,
   toggleViewMode,
   zoomIn,
   zoomOut,
   type Settings,
 } from "../core/settings";
-import { clampStep, layoutSteps } from "../core/steps";
+import { clampStep } from "../core/steps";
 import {
   clampScroll,
   layoutStrip,
   maxScroll,
   pageAtScroll,
+  pageSteps,
   rescaleScroll,
   scrollBackward,
   scrollForPage,
   scrollForward,
+  virtualPages,
   type StripLayout,
 } from "../core/strip";
 import type { Cursor, Library, Size, Work } from "../core/types";
 import { backend, type AppInfo } from "./backend";
 import { Help } from "./Help";
 import { Hud } from "./Hud";
-import { ImageCache, type LoadedImage } from "./imageCache";
+import { ImageCache } from "./imageCache";
 import { LibraryList } from "./LibraryList";
+import { SetEditor } from "./SetEditor";
+import { SetPicker, type SetChoice } from "./SetPicker";
 import { StripViewer } from "./StripViewer";
-import { Viewer } from "./Viewer";
 
 const HUD_VISIBLE_MS = 2500;
-const PRELOAD_AHEAD = 2;
 const WHEEL_THROTTLE_MS = 250;
 const SAVE_DEBOUNCE_MS = 400;
 const PAN_STEP = 0.1;
 const HISTORY_MAX = 200;
-/** 連続モードでページの間に空ける黒い帯(画面 px) */
+/** ページの間に空ける黒い帯(画面 px)。ページの境目が分かるようにする */
 const STRIP_GAP_PX = 16;
 /** 縦横が読めない画像があったときの仮の大きさ(B5 比率) */
 const FALLBACK_PAGE_SIZE: Size = { width: 1000, height: 1400 };
+/** ランダムで飛ばすページを引いたときに引き直す回数の上限 */
+const RANDOM_RETRY = 64;
 const LAST = Number.POSITIVE_INFINITY;
 
 function viewportSize(): Size {
@@ -72,18 +82,23 @@ export function App() {
   /** 走査結果(名前順)。表示順は settings.sortOrder で並べ替えた library を使う */
   const [rawLibrary, setRawLibrary] = useState<Library | null>(null);
   const [cursor, setCursor] = useState<Cursor | null>(null);
-  const [image, setImage] = useState<LoadedImage | null>(null);
   const [viewport, setViewport] = useState<Size>(viewportSize);
   const [playing, setPlaying] = useState(false);
   const [panX, setPanX] = useState(0.5);
   const [helpOpen, setHelpOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  /** セットの定義ファイルのパス → 中身(アプリから足すときに書き換える元) */
+  const [setTexts, setSetTexts] = useState<Record<string, string>>({});
   const [hudVisible, setHudVisible] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
-  /** 連続モード用。作品パス → 各ページの縦横 */
+  /** 作品パス → 各ページの縦横(ヘッダから読む)。帯のレイアウトに使う */
   const [sizes, setSizes] = useState<Record<string, Size[]>>({});
-  /** 連続モードのスクロール位置。Infinity は末尾 */
+  /** 連続スクロールの位置。Infinity は末尾 */
   const [stripY, setStripY] = useState(0);
+  /** 表示できる状態になった画像のパス。自動再生はこれを待ってから間隔を数える */
+  const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
 
   const cache = useRef(new ImageCache(backend.readImage, 12));
   const bags = useRef(new Map<string, ShuffleBag>());
@@ -91,7 +106,6 @@ export function App() {
   const history = useRef<Cursor[]>([]);
   const hudTimer = useRef<number | undefined>(undefined);
   const lastWheel = useRef(0);
-  const lastShownStep = useRef(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const cursorRef = useRef(cursor);
@@ -101,36 +115,54 @@ export function App() {
     () => (rawLibrary ? { root: rawLibrary.root, works: sortWorks(rawLibrary.works, settings.sortOrder) } : null),
     [rawLibrary, settings.sortOrder],
   );
-  const pages = useMemo(() => (library ? pageIndex(library) : null), [library]);
+  const hiddenPages = settings.hiddenPages;
+  const hiddenWorks = settings.hiddenWorks;
+  const pages = useMemo(
+    () => (library ? pageIndex(library, (w, p) => !hiddenWorks.includes(w.path) && !(hiddenPages[w.path]?.includes(p) ?? false)) : null),
+    [library, hiddenPages, hiddenWorks],
+  );
 
   const work: Work | null = library && cursor ? (library.works[cursor.work] ?? null) : null;
   const mode = work ? folderState(settings, work.path).mode : "sequential";
-  // 連続モードは「順番に読む」ときだけ使う。ランダム(作品ごと / ライブラリ全体)はページ単位で動かす
+  /** 連続スクロール(画面高さずつ自由に送る)。順番に読むときだけ。ランダムはページ送りで動かす */
   const stripActive = settings.viewMode === "strip" && mode === "sequential" && !settings.libraryRandom && work !== null;
 
-  // ---- ページモードのレイアウト ----
-  const pagePath = work && cursor ? (work.pages[cursor.page] ?? null) : null;
-  const ready = image !== null && image.path === pagePath;
-  const layout = useMemo(
-    () => (image ? layoutSteps(image.size, viewport, settings.zoom, settings.overlap) : null),
-    [image, viewport, settings.zoom, settings.overlap],
-  );
-  const stepCount = layout?.offsets.length ?? 1;
-  const step = cursor ? clampStep(cursor.step, stepCount) : 0;
-  // 次のページを読み込んでいるあいだは、前のページを前の位置のまま見せておく
-  const shownStep = ready ? step : lastShownStep.current;
-  if (ready) lastShownStep.current = step;
-
-  // ---- 連続モードのレイアウト ----
+  // ---- 帯のレイアウト。ページ送りも連続スクロールも同じ帯の上を動く ----
   const workSizes = work ? sizes[work.path] : undefined;
-  const stripLayout: StripLayout | null = useMemo(
-    () => (stripActive && workSizes ? layoutStrip(workSizes, viewport.width, settings.zoom, STRIP_GAP_PX) : null),
-    [stripActive, workSizes, viewport.width, settings.zoom],
+  const hasSizes = workSizes !== undefined;
+  const workHidden = work ? hiddenPages[work.path] : undefined;
+  const splitSpreads = work ? splitSpreadsFor(settings, work.path) : settings.splitSpreads;
+  const layout: StripLayout | null = useMemo(() => {
+    if (!workSizes) return null;
+    const hidden = new Set(workHidden ?? []);
+    const virtuals = virtualPages(workSizes, { splitSpreads, isHidden: (p) => hidden.has(p) });
+    return layoutStrip(virtuals, viewport.width, settings.zoom, STRIP_GAP_PX);
+  }, [workSizes, workHidden, splitSpreads, viewport.width, settings.zoom]);
+
+  // ページ送り: カーソルのページを画面高さで割ったステップ(帯の座標)
+  const steps = useMemo(
+    () => (layout && cursor ? pageSteps(layout, cursor.page, viewport.height, settings.overlap) : [0]),
+    [layout, cursor, viewport.height, settings.overlap],
   );
-  const stripYc = stripLayout ? clampScroll(stripY, stripLayout, viewport.height) : 0;
-  const stripPage = stripLayout ? pageAtScroll(stripLayout, stripYc, viewport.height) : 0;
+  const stepCount = steps.length;
+  const step = cursor ? clampStep(cursor.step, stepCount) : 0;
+  const pageY = steps[step] ?? 0;
+
+  // 連続スクロール: 自由なスクロール位置
+  const stripYc = layout ? clampScroll(stripY, layout, viewport.height) : 0;
+  const y = stripActive ? stripYc : pageY;
   /** HUD と「最後に読んだページ」の保存に使う、今見ているページ */
-  const displayPage = stripActive && stripLayout ? stripPage : (cursor?.page ?? 0);
+  const displayPage = stripActive && layout ? pageAtScroll(layout, stripYc, viewport.height) : (cursor?.page ?? 0);
+  const pagePath = work && cursor ? (work.pages[cursor.page] ?? null) : null;
+  const ready = hasSizes && (stripActive || (pagePath !== null && loaded.has(pagePath)));
+
+  // 隣のページへの移動だけ滑らかに動かす。ランダムや作品の切り替えは瞬間移動
+  const prevCursorRef = useRef<Cursor | null>(null);
+  const prev = prevCursorRef.current;
+  const animate = !!prev && !!cursor && prev.work === cursor.work && Math.abs(prev.page - cursor.page) <= 1;
+  useEffect(() => {
+    prevCursorRef.current = cursor;
+  }, [cursor]);
 
   const touchHud = useCallback(() => {
     setHudVisible(true);
@@ -149,6 +181,10 @@ export function App() {
     [touchHud],
   );
 
+  const onLoaded = useCallback((path: string) => {
+    setLoaded((s) => (s.has(path) ? s : new Set(s).add(path)));
+  }, []);
+
   const folders = settings.folders;
   const libraryRandom = settings.libraryRandom;
   const nav: NavContext | null = useMemo(
@@ -158,13 +194,18 @@ export function App() {
             library,
             libraryRandom,
             modeOf: (w) => folders[w.path]?.mode ?? "sequential",
+            isHiddenPage: (w, p) => hiddenPages[w.path]?.includes(p) ?? false,
+            isHiddenWork: (w) => hiddenWorks.includes(w.path),
             randomPage: (w, current) => {
               let bag = bags.current.get(w.path);
               if (!bag) {
                 bag = new ShuffleBag(w.pages.length);
                 bags.current.set(w.path, bag);
               }
-              return bag.next(current);
+              const hidden = hiddenPages[w.path] ?? [];
+              let p = bag.next(current);
+              for (let i = 0; i < RANDOM_RETRY && hidden.includes(p); i++) p = bag.next(current);
+              return hidden.includes(p) ? current : p;
             },
             randomAnywhere: (current) => {
               // 全ページを 1 本の袋に入れて引く。引き切るまで同じページは出ない
@@ -177,7 +218,7 @@ export function App() {
             },
           }
         : null,
-    [library, pages, folders, libraryRandom],
+    [library, pages, folders, libraryRandom, hiddenPages, hiddenWorks],
   );
   const navRef = useRef(nav);
   navRef.current = nav;
@@ -186,7 +227,8 @@ export function App() {
   const openLibrary = useCallback(
     async (root: string, s: Settings, quiet = false): Promise<boolean> => {
       try {
-        const raw = buildLibrary(await backend.scanLibrary(root));
+        const scanned = await backend.scanLibrary(root);
+        const raw = buildLibrary(scanned);
         if (raw.works.length === 0) {
           if (!quiet) notify(`画像のあるフォルダが見つかりません: ${root}`);
           return false;
@@ -194,7 +236,13 @@ export function App() {
         bags.current.clear();
         libraryBag.current = null;
         history.current = [];
-        setRawLibrary(raw);
+        setRawLibrary({ root: raw.root, works: raw.works });
+        setSetTexts(Object.fromEntries((scanned.sets ?? []).map((f) => [f.path, f.text])));
+        if (raw.errors.length > 0) {
+          const e = raw.errors[0]!;
+          notify(`セットの定義が読めません(${raw.errors.length} 件): ${basename(e.path)} – ${e.message}`);
+        }
+        setSizes({});
         const sorted = sortWorks(raw.works, s.sortOrder);
         const known = findWorkIndex({ root, works: sorted }, s.lastWork);
         const wi = Math.max(0, known);
@@ -232,34 +280,9 @@ export function App() {
     })();
   }, [openLibrary]);
 
-  // ページモード: 画像を読み、次のページを先読みする
+  // 作品に入ったら全ページの縦横をヘッダから読む(画像本体を読む前に帯の長さが決まる)
   useEffect(() => {
-    if (!pagePath || stripActive) return;
-    let alive = true;
-    setMessage(null);
-    cache.current.get(pagePath).then(
-      (img) => {
-        if (alive) setImage(img);
-      },
-      (e: unknown) => {
-        if (alive) notify(`読み込み失敗: ${String(e)}`);
-      },
-    );
-    const cur = cursorRef.current;
-    if (work && cur) {
-      for (let i = 1; i <= PRELOAD_AHEAD; i++) {
-        const p = work.pages[cur.page + i];
-        if (p) void cache.current.get(p).catch(() => {});
-      }
-    }
-    return () => {
-      alive = false;
-    };
-  }, [pagePath, work, notify, stripActive]);
-
-  // 連続モード: 作品に入ったら全ページの縦横をヘッダから読む
-  useEffect(() => {
-    if (!stripActive || !work || sizes[work.path]) return;
+    if (!work || sizes[work.path]) return;
     let alive = true;
     backend.pageSizes(work.pages).then(
       (list) => {
@@ -274,28 +297,27 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [stripActive, work, sizes, notify]);
+  }, [work, sizes, notify]);
 
-  // 連続モード: カーソル(ページ指定)が変わったらそのページの上端へ
-  const hasSizes = workSizes !== undefined;
-  const stripLayoutRef = useRef(stripLayout);
-  stripLayoutRef.current = stripLayout;
+  // 連続スクロール: カーソル(ページ指定)が変わったらそのページの上端へ
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   useEffect(() => {
     if (!stripActive || !cursor) return;
-    const l = stripLayoutRef.current;
+    const l = layoutRef.current;
     if (!l) return;
     setStripY(Number.isFinite(cursor.step) ? scrollForPage(l, cursor.page, viewport.height) : LAST);
     // viewport は含めない(リサイズでは下の rescale が位置を保つ)
   }, [stripActive, cursor, hasSizes]);
 
-  // 連続モード: 拡大率や画面サイズが変わっても、読んでいた位置を保つ
-  const prevStripLayout = useRef<StripLayout | null>(null);
+  // 連続スクロール: 拡大率や画面サイズが変わっても、読んでいた位置を保つ
+  const prevLayout = useRef<StripLayout | null>(null);
   useEffect(() => {
-    const prev = prevStripLayout.current;
-    prevStripLayout.current = stripLayout;
-    if (!prev || !stripLayout || prev === stripLayout || prev.tops.length !== stripLayout.tops.length) return;
-    setStripY((y) => rescaleScroll(prev, stripLayout, clampScroll(y, prev, viewport.height), viewport.height));
-  }, [stripLayout]);
+    const before = prevLayout.current;
+    prevLayout.current = layout;
+    if (!before || !layout || before === layout || before.tops.length !== layout.tops.length) return;
+    setStripY((v) => rescaleScroll(before, layout, clampScroll(v, before, viewport.height), viewport.height));
+  }, [layout]);
 
   const go = useCallback(
     (next: Cursor | null, record = true, quiet = false) => {
@@ -322,12 +344,12 @@ export function App() {
       const cur = cursorRef.current;
       if (!n || !cur) return;
       if (stripActive) {
-        const l = stripLayoutRef.current;
+        const l = layoutRef.current;
         if (!l) return;
-        const y = scrollForward(stripYc, l, viewport.height, settings.overlap);
-        if (y === null) go(nextWork(n, cur), true, quiet);
+        const next = scrollForward(stripYc, l, viewport.height, settings.overlap);
+        if (next === null) go(nextWork(n, cur), true, quiet);
         else {
-          setStripY(y);
+          setStripY(next);
           if (!quiet) touchHud();
         }
         return;
@@ -339,14 +361,13 @@ export function App() {
   const advanceRef = useRef(advance);
   advanceRef.current = advance;
 
-  // 自動再生。画像(連続モードならページの大きさ)が揃ってから間隔を数える。一覧や操作一覧を開いているあいだは止める
-  const autoReady = stripActive ? hasSizes : ready;
-  const overlayOpen = helpOpen || listOpen;
+  // 自動再生。画像が表示できてから間隔を数える。一覧や操作一覧を開いているあいだは止める
+  const overlayOpen = helpOpen || listOpen || pickerOpen || editorOpen;
   useEffect(() => {
-    if (!playing || !autoReady || !cursor || overlayOpen) return;
+    if (!playing || !ready || !cursor || overlayOpen) return;
     const t = window.setTimeout(() => advanceRef.current(true), settings.intervalMs);
     return () => window.clearTimeout(t);
-  }, [playing, autoReady, cursor, step, stripYc, settings.intervalMs, overlayOpen]);
+  }, [playing, ready, cursor, step, stripYc, settings.intervalMs, overlayOpen]);
 
   const toggleFullscreen = useCallback(async () => {
     const w = getCurrentWindow();
@@ -384,6 +405,89 @@ export function App() {
     [library, go],
   );
 
+  /** 今見ているページを、選んだセットの末尾に足す。書いたらライブラリを読み直す */
+  const addToSet = useCallback(
+    async (choice: SetChoice) => {
+      setPickerOpen(false);
+      const pagePathNow = work?.pages[displayPage];
+      if (!rawLibrary || !pagePathNow) return;
+      const folderPath = dirname(pagePathNow);
+      const source = rawLibrary.works.find((w) => !w.setFile && w.path === folderPath);
+      const fileNo = source ? source.pages.indexOf(pagePathNow) + 1 : 0;
+      if (!source || fileNo <= 0) {
+        notify("このページの元のフォルダが見つかりません");
+        return;
+      }
+      if (rawLibrary.works.find((w) => w.setFile === choice.path)?.pages.includes(pagePathNow)) {
+        notify(`このページは「${choice.title}」に入っています`);
+        return;
+      }
+      const old = choice.isNew ? null : setTexts[choice.path];
+      if (!choice.isNew && old === undefined) {
+        notify("セットの定義が読めません。F5 で読み直してください");
+        return;
+      }
+      try {
+        const text = addPageToSetText(old ?? null, choice.title, folderRef(choice.path, folderPath), fileNo);
+        await backend.writeSetFile(choice.path, text);
+        await openLibrary(rawLibrary.root, settingsRef.current, true);
+        notify(`「${choice.title}」の末尾に足しました(${basename(folderPath)} の ${fileNo} 枚目)`);
+      } catch (e) {
+        notify(`セットに足せませんでした: ${String(e)}`);
+      }
+    },
+    [work, displayPage, rawLibrary, setTexts, openLibrary, notify],
+  );
+
+  /** 編集画面で保存。題名と並びを書き換えて読み直す */
+  const saveSet = useCallback(
+    async (setPath: string, title: string, pages: Record<string, unknown>[]) => {
+      const old = setTexts[setPath];
+      if (!rawLibrary || old === undefined) return;
+      try {
+        await backend.writeSetFile(setPath, rewriteSetText(old, title, pages));
+        setEditorOpen(false);
+        await openLibrary(rawLibrary.root, settingsRef.current, true);
+        notify(`「${title}」を保存しました`);
+      } catch (e) {
+        notify(`保存できませんでした: ${String(e)}`);
+      }
+    },
+    [rawLibrary, setTexts, openLibrary, notify],
+  );
+
+  /** セットを消す(定義ファイルだけ。元の画像は残る) */
+  const deleteSet = useCallback(
+    async (setPath: string, title: string) => {
+      if (!rawLibrary) return;
+      try {
+        await backend.deleteSetFile(setPath);
+        setEditorOpen(false);
+        await openLibrary(rawLibrary.root, settingsRef.current, true);
+        notify(`セット「${title}」を削除しました(元の画像はそのまま)`);
+      } catch (e) {
+        notify(`削除できませんでした: ${String(e)}`);
+      }
+    },
+    [rawLibrary, openLibrary, notify],
+  );
+
+  /** 作品を飛ばす / 戻す。いま読んでいる作品を飛ばしたら次の作品へ */
+  const toggleWorkHidden = useCallback(
+    (index: number) => {
+      const w = library?.works[index];
+      if (!w || !nav) return;
+      const hiding = !isHiddenWork(settingsRef.current, w.path);
+      setSettings((s) => toggleHiddenWork(s, w.path));
+      notify(hiding ? "この作品を飛ばします(一覧の「飛ばした作品も表示」で戻せます)" : "この作品をまた見せます");
+      if (hiding && cursorRef.current?.work === index) {
+        const cur = cursorRef.current;
+        go(nextWork(nav, cur) ?? prevWork(nav, cur) ?? cur, true, true);
+      }
+    },
+    [library, nav, notify, go],
+  );
+
   const dispatch = useCallback(
     (action: Action) => {
       touchHud();
@@ -399,6 +503,11 @@ export function App() {
           return;
         case "open-list":
           if (library) setListOpen((o) => !o);
+          return;
+        case "reload-library":
+          if (rawLibrary) {
+            void openLibrary(rawLibrary.root, settingsRef.current).then((ok) => ok && notify("ライブラリを読み直しました"));
+          }
           return;
         case "cycle-sort": {
           const order = nextSortOrder(settings.sortOrder);
@@ -431,7 +540,7 @@ export function App() {
       }
       if (!nav || !cursor || !work) return;
       const eff: Cursor = { ...cursor, page: displayPage, step: stripActive ? 0 : step };
-      const l = stripLayoutRef.current;
+      const l = layoutRef.current;
       switch (action) {
         case "toggle-play":
           setPlaying((p) => !p);
@@ -441,8 +550,8 @@ export function App() {
           return;
         case "backward": {
           if (stripActive && l) {
-            const y = scrollBackward(stripYc, viewport.height, settings.overlap);
-            if (y !== null) setStripY(y);
+            const v = scrollBackward(stripYc, viewport.height, settings.overlap);
+            if (v !== null) setStripY(v);
             else {
               const r = prevWork(nav, eff);
               if (r) go({ ...r, step: LAST }, false);
@@ -454,8 +563,8 @@ export function App() {
             go(r, false);
             return;
           }
-          const prev = history.current.pop();
-          if (prev) go(prev, false);
+          const back = history.current.pop();
+          if (back) go(back, false);
           return;
         }
         case "next-page":
@@ -485,7 +594,7 @@ export function App() {
             notify("全体ランダムを解除。この作品を先頭から順に読みます");
           }
           if (stripActive) setStripY(0);
-          else go(firstPage(eff));
+          else go(firstPage(nav, eff));
           return;
         case "toggle-library-random": {
           const on = !settings.libraryRandom;
@@ -504,9 +613,39 @@ export function App() {
           notify(was ? "お気に入りから外しました" : "♥ お気に入りに付けました");
           return;
         }
+        case "toggle-hide-page": {
+          const was = isHiddenPage(settings, work.path, displayPage);
+          setSettings((s) => toggleHiddenPage(s, work.path, displayPage));
+          if (was) {
+            notify("このページをまた見せます");
+          } else {
+            notify("このページを飛ばします(E で戻せます)");
+            // 飛ばしたページには留まれないので、次へ。次がなければ前へ
+            const next = nextPage({ ...nav, isHiddenPage: (w, p) => (w.path === work.path && p === displayPage) || nav.isHiddenPage(w, p) }, eff);
+            go(next ?? prevPage(nav, eff) ?? eff, true, true);
+          }
+          return;
+        }
+        case "toggle-hide-work":
+          toggleWorkHidden(cursor.work);
+          return;
+        case "add-to-set":
+          setPickerOpen(true);
+          return;
+        case "edit-set":
+          if (work.setFile && setTexts[work.setFile] !== undefined) setEditorOpen(true);
+          else notify("セットを開いているときに使えます(C でページを集めてセットを作れます)");
+          return;
+        case "toggle-split": {
+          // この作品だけの指定として覚える(全体の既定は設定ファイルの splitSpreads)
+          const on = !splitSpreadsFor(settings, work.path);
+          setSettings((s) => ({ ...s, folders: { ...s.folders, [work.path]: { ...folderState(s, work.path), split: on } } }));
+          notify(on ? "この作品の横長ページは右半分 → 左半分に分けて見ます" : "この作品の横長ページはそのまま見ます");
+          return;
+        }
         case "toggle-view": {
           const next = toggleViewMode(settings.viewMode);
-          // 連続 → ページに戻るときは、いま見ているページから続ける
+          // 連続 → ページ送りに戻るときは、いま見ているページから続ける
           if (next === "page") setCursor({ work: cursor.work, page: displayPage, step: 0 });
           setSettings((s) => ({ ...s, viewMode: next }));
           notify(next === "strip" ? "連続スクロール" : "ページ送り");
@@ -525,15 +664,15 @@ export function App() {
       }
     },
     [
-      touchHud, toggleFullscreen, pickAndOpen, library, changeSort, nav, cursor, work, displayPage, stripActive, step,
-      stripYc, viewport.height, settings, go, advance, notify,
+      touchHud, toggleFullscreen, pickAndOpen, library, rawLibrary, openLibrary, setTexts, changeSort, toggleWorkHidden, nav, cursor, work, displayPage,
+      stripActive, step, stripYc, viewport.height, settings, go, advance, notify,
     ],
   );
 
   // キーボード。一覧を開いているあいだは一覧側がキーを受け持つ
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (listOpen) return;
+      if (listOpen || pickerOpen || editorOpen) return;
       if (e.key === "Escape") {
         setHelpOpen(false);
         e.preventDefault();
@@ -546,7 +685,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dispatch, listOpen]);
+  }, [dispatch, listOpen, pickerOpen, editorOpen]);
 
   // 画面サイズ
   useEffect(() => {
@@ -589,9 +728,9 @@ export function App() {
   };
 
   const position =
-    stripActive && stripLayout
-      ? `${Math.round((stripYc / Math.max(1, maxScroll(stripLayout, viewport.height))) * 100)}%`
-      : `${shownStep + 1} / ${stepCount}`;
+    stripActive && layout
+      ? `${Math.round((stripYc / Math.max(1, maxScroll(layout, viewport.height))) * 100)}%`
+      : `${step + 1} / ${stepCount}`;
 
   return (
     <div
@@ -604,27 +743,17 @@ export function App() {
       onWheel={onWheel}
       onMouseMove={touchHud}
     >
-      {stripActive && stripLayout && work ? (
+      {work && layout && (
         <StripViewer
           pages={work.pages}
-          layout={stripLayout}
-          scrollY={stripYc}
+          layout={layout}
+          scrollY={y}
           viewport={viewport}
           panX={panX}
           cache={cache.current}
+          animate={animate}
+          onLoaded={onLoaded}
         />
-      ) : (
-        image &&
-        layout && (
-          <Viewer
-            url={image.url}
-            drawWidth={layout.drawWidth}
-            drawHeight={layout.drawHeight}
-            offsetY={layout.offsets[clampStep(shownStep, stepCount)] ?? 0}
-            viewportWidth={viewport.width}
-            panX={panX}
-          />
-        )
       )}
       {!library && (
         <div class="empty">
@@ -660,6 +789,7 @@ export function App() {
           mode={mode}
           libraryRandom={settings.libraryRandom}
           viewMode={stripActive ? "strip" : "page"}
+          isSet={!!work.setFile}
           favorite={isFavorite(settings, work.path, displayPage)}
           favoriteCount={favoriteCount(settings, work.path)}
           sortLabel={SORT_LABELS[settings.sortOrder]}
@@ -674,9 +804,39 @@ export function App() {
           currentIndex={cursor?.work ?? -1}
           sortOrder={settings.sortOrder}
           favorites={settings.favorites}
+          hiddenWorks={settings.hiddenWorks}
           onSelect={selectWork}
           onSortChange={changeSort}
+          onToggleHidden={toggleWorkHidden}
           onClose={() => setListOpen(false)}
+        />
+      )}
+      {pickerOpen && work && rawLibrary && (
+        <SetPicker
+          sets={rawLibrary.works
+            .filter((w) => w.setFile)
+            .map((w) => ({ path: w.path, title: w.name, pageCount: w.pages.length, dir: dirname(w.path) }))}
+          newDir={dirname(dirname(work.pages[displayPage] ?? work.path))}
+          pageLabel={`${basename(dirname(work.pages[displayPage] ?? ""))} / ${basename(work.pages[displayPage] ?? "")}`}
+          onPick={(c) => void addToSet(c)}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+      {editorOpen && work?.setFile && rawLibrary && setTexts[work.setFile] !== undefined && (
+        <SetEditor
+          setPath={work.setFile}
+          title={work.name}
+          text={setTexts[work.setFile]!}
+          works={rawLibrary.works}
+          initialSource={work.pages[displayPage] ? dirname(work.pages[displayPage]!) : null}
+          readImage={backend.readImage}
+          onSave={(title, pages) => void saveSet(work.setFile!, title, pages)}
+          onDelete={() => void deleteSet(work.setFile!, work.name)}
+          onJump={(page) => {
+            setEditorOpen(false);
+            if (cursor) go({ work: cursor.work, page, step: 0 });
+          }}
+          onClose={() => setEditorOpen(false)}
         />
       )}
       {helpOpen && (

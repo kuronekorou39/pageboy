@@ -12,9 +12,14 @@ export const INTERVAL_FACTOR = 1.2;
 export const OVERLAP_MIN = 0;
 export const OVERLAP_MAX = 0.6;
 
+/** 横 / 縦 がこれ以上のページは見開きとみなし、右半分 → 左半分に分けて見せる */
+export const SPREAD_RATIO = 1.3;
+
 export interface FolderState {
   mode: FolderMode;
   lastPage: number;
+  /** この作品だけ見開き分割を 入 / 切 する。省略時は全体の splitSpreads に従う */
+  split?: boolean;
 }
 
 /** page: ページごとに上から送り、末尾で次ページの先頭へ。strip: 全ページを縦につなげて連続スクロール */
@@ -38,6 +43,12 @@ export interface Settings {
   folders: Record<string, FolderState>;
   /** お気に入り。作品のパス → ページ番号(0 始まり、昇順) */
   favorites: Record<string, number[]>;
+  /** 飛ばすページ。作品のパス → ページ番号(0 始まり、昇順) */
+  hiddenPages: Record<string, number[]>;
+  /** 飛ばす作品のパス */
+  hiddenWorks: string[];
+  /** 横長のページを右半分 → 左半分に分けて見るか */
+  splitSpreads: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -52,6 +63,9 @@ export const DEFAULT_SETTINGS: Settings = {
   lastWork: null,
   folders: {},
   favorites: {},
+  hiddenPages: {},
+  hiddenWorks: [],
+  splitSpreads: true,
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -75,12 +89,14 @@ function parseFolders(v: unknown): Record<string, FolderState> {
     out[path] = {
       mode: r.mode === "random" ? "random" : "sequential",
       lastPage: numberOr(r.lastPage, 0, 0, Number.MAX_SAFE_INTEGER),
+      ...(typeof r.split === "boolean" ? { split: r.split } : {}),
     };
   }
   return out;
 }
 
-function parseFavorites(v: unknown): Record<string, number[]> {
+/** 作品のパス → ページ番号の配列(お気に入り・飛ばすページ) */
+function parsePageSets(v: unknown): Record<string, number[]> {
   if (!v || typeof v !== "object") return {};
   const out: Record<string, number[]> = {};
   for (const [path, raw] of Object.entries(v as Record<string, unknown>)) {
@@ -93,7 +109,7 @@ function parseFavorites(v: unknown): Record<string, number[]> {
 
 /** 設定ファイルの内容を読む。欠けた項目は既定値、範囲外は丸める、未知の項目は捨てる */
 export function parseSettings(raw: unknown): Settings {
-  if (!raw || typeof raw !== "object") return { ...DEFAULT_SETTINGS, folders: {}, favorites: {} };
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_SETTINGS, folders: {}, favorites: {}, hiddenPages: {}, hiddenWorks: [] };
   const r = raw as Record<string, unknown>;
   const d = DEFAULT_SETTINGS;
   return {
@@ -107,7 +123,10 @@ export function parseSettings(raw: unknown): Settings {
     lastLibrary: stringOrNull(r.lastLibrary),
     lastWork: stringOrNull(r.lastWork),
     folders: parseFolders(r.folders),
-    favorites: parseFavorites(r.favorites),
+    favorites: parsePageSets(r.favorites),
+    hiddenPages: parsePageSets(r.hiddenPages),
+    hiddenWorks: Array.isArray(r.hiddenWorks) ? [...new Set(r.hiddenWorks.filter((p): p is string => typeof p === "string" && p.length > 0))] : [],
+    splitSpreads: r.splitSpreads !== false,
   };
 }
 
@@ -133,6 +152,11 @@ export function folderState(settings: Settings, path: string): FolderState {
   return settings.folders[path] ?? { mode: "sequential", lastPage: 0 };
 }
 
+/** この作品で見開きを分けるか(作品ごとの指定 > 全体の設定) */
+export function splitSpreadsFor(settings: Settings, path: string): boolean {
+  return folderState(settings, path).split ?? settings.splitSpreads;
+}
+
 export function toggleMode(mode: FolderMode): FolderMode {
   return mode === "sequential" ? "random" : "sequential";
 }
@@ -141,7 +165,17 @@ export function toggleViewMode(mode: ViewMode): ViewMode {
   return mode === "page" ? "strip" : "page";
 }
 
-// ---- お気に入り ----
+// ---- ページ単位の印(お気に入り・飛ばすページ) ----
+
+/** 作品のパス → ページ番号の集合で、page を付け外しした新しい表を返す。0 件になった作品は項目ごと消す */
+function togglePageIn(sets: Record<string, number[]>, path: string, page: number): Record<string, number[]> {
+  const pages = sets[path] ?? [];
+  const next = pages.includes(page) ? pages.filter((p) => p !== page) : [...pages, page].sort((a, b) => a - b);
+  const out = { ...sets };
+  if (next.length === 0) delete out[path];
+  else out[path] = next;
+  return out;
+}
 
 export function isFavorite(settings: Settings, path: string, page: number): boolean {
   return settings.favorites[path]?.includes(page) ?? false;
@@ -151,12 +185,27 @@ export function favoriteCount(settings: Settings, path: string): number {
   return settings.favorites[path]?.length ?? 0;
 }
 
-/** そのページのお気に入りを付け外しした新しい設定を返す。ページが 0 件になった作品は項目ごと消す */
 export function toggleFavorite(settings: Settings, path: string, page: number): Settings {
-  const pages = settings.favorites[path] ?? [];
-  const next = pages.includes(page) ? pages.filter((p) => p !== page) : [...pages, page].sort((a, b) => a - b);
-  const favorites = { ...settings.favorites };
-  if (next.length === 0) delete favorites[path];
-  else favorites[path] = next;
-  return { ...settings, favorites };
+  return { ...settings, favorites: togglePageIn(settings.favorites, path, page) };
+}
+
+export function isHiddenPage(settings: Settings, path: string, page: number): boolean {
+  return settings.hiddenPages[path]?.includes(page) ?? false;
+}
+
+export function hiddenPageCount(settings: Settings, path: string): number {
+  return settings.hiddenPages[path]?.length ?? 0;
+}
+
+export function toggleHiddenPage(settings: Settings, path: string, page: number): Settings {
+  return { ...settings, hiddenPages: togglePageIn(settings.hiddenPages, path, page) };
+}
+
+export function isHiddenWork(settings: Settings, path: string): boolean {
+  return settings.hiddenWorks.includes(path);
+}
+
+export function toggleHiddenWork(settings: Settings, path: string): Settings {
+  const hiddenWorks = settings.hiddenWorks.includes(path) ? settings.hiddenWorks.filter((p) => p !== path) : [...settings.hiddenWorks, path];
+  return { ...settings, hiddenWorks };
 }

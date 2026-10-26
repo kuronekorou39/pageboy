@@ -16,6 +16,8 @@ interface Props {
   /** true ならライブラリ全体からランダムに進んでいる(mode より優先) */
   libraryRandom: boolean;
   viewMode: ViewMode;
+  /** セット(複数フォルダから集めた作品)か */
+  isSet: boolean;
   /** いま見ているページがお気に入りか */
   favorite: boolean;
   /** この作品のお気に入りページ数 */
@@ -60,6 +62,7 @@ export function Hud(p: Props) {
         </span>
         <span class="name">
           {p.author && <span class="author">{p.author} / </span>}
+          {p.isSet && <span class="tag">セット</span>}
           {p.workName}
         </span>
         {p.message && <span class="msg">{p.message}</span>}

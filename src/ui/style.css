@@ -22,24 +22,6 @@ body,
   cursor: none;
 }
 
-.page {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transition: transform 350ms cubic-bezier(0.2, 0.7, 0.2, 1);
-  animation: fadein 180ms ease-out;
-  will-change: transform;
-}
-
-@keyframes fadein {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .dot {
   position: absolute;
   top: 10px;
@@ -90,6 +72,19 @@ body,
 
 .hud .msg {
   color: #ffd27a;
+}
+
+/* セットの印(HUD と一覧) */
+.tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #3b4f7a;
+  color: #dfe8ff;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 1px;
 }
 
 .hud .hint {
@@ -214,13 +209,13 @@ body,
 .strip-page {
   position: absolute;
   background: #111;
+  overflow: hidden; /* 見開きを分けた半分は、はみ出した側を隠す */
 }
 
 .strip-page img {
   display: block;
   width: 100%;
   height: 100%;
-  animation: fadein 180ms ease-out;
 }
 
 /* --- 右上のボタン(作品一覧 / 操作一覧) --- */
@@ -344,14 +339,14 @@ body,
   font-size: 13px;
 }
 
-.list-head .fav-filter {
+.list-head .check {
   font-size: 13px;
   color: #ddd;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.list-head .fav-filter.disabled {
+.list-head .check.disabled {
   color: #666;
   cursor: default;
 }
@@ -401,6 +396,16 @@ body,
   background: #2a3a55;
 }
 
+.list-body li.hidden {
+  color: #666;
+}
+
+.list-body li.hidden em {
+  font-style: normal;
+  font-size: 11px;
+  color: #a66;
+}
+
 .list-body li.current .title::before {
   content: "▶ ";
   color: #8fd68f;
@@ -440,4 +445,482 @@ body,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* --- セットを選ぶ画面 --- */
+.list-panel.picker {
+  width: min(640px, 92vw);
+  height: min(520px, 80vh);
+}
+
+.picker-what {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #aaa;
+  border-bottom: 1px solid #2a2a2a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-panel.picker .list-body li {
+  grid-template-columns: 1fr 4em;
+}
+
+.tag.new {
+  background: #2f6b3a;
+  color: #e3ffe8;
+}
+
+/* --- セットの編集画面 --- */
+.list-panel.editor {
+  width: min(1000px, 94vw);
+  height: min(820px, 90vh);
+  outline: none;
+}
+
+.list-head button {
+  background: #2a2a2a;
+  color: #ddd;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.list-head button.primary {
+  background: #2b5fb8;
+  border-color: #3d73d0;
+  color: #fff;
+}
+
+.list-head button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.list-head button.danger {
+  color: #f0a0a0;
+}
+
+.list-head button.danger.armed {
+  background: #8a2a2a;
+  color: #fff;
+}
+
+.editor-warn {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #ffd27a;
+  background: #2a2416;
+  border-bottom: 1px solid #3a3220;
+}
+
+.tag.rule {
+  background: #6b4f1f;
+  color: #ffe9c2;
+}
+
+/* カードのグリッド(編集画面と足す元)。カードの幅は --card */
+.list-panel.editor {
+  width: 96vw;
+  height: 92vh;
+}
+
+.list-head .size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #aaa;
+  white-space: nowrap;
+}
+
+.list-head .size input {
+  width: 110px;
+}
+
+.list-head button.on {
+  background: #2f4a2f;
+  border-color: #4a7a4a;
+}
+
+.editor-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.editor-split.with-add {
+  grid-template-columns: 3fr 2fr;
+}
+
+.grid {
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+  contain: content;
+}
+
+.card {
+  position: relative;
+  width: var(--card);
+  border-radius: 6px;
+  background: #1d1d1d;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.card.cursor {
+  border-color: #5b8cff;
+}
+
+.slot.dragging,
+.group.dragging {
+  opacity: 0.4;
+}
+
+.card .thumb {
+  width: var(--card);
+  height: calc(var(--card) * 1.42);
+  background: #0d0d0d;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.card .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.card .caption {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.card .caption .no {
+  color: #fff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.card .caption .src {
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.card .caption .file {
+  color: #8fd68f;
+}
+
+.card .missing {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  color: #f88;
+  font-size: 12px;
+}
+
+.card .ops {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.card:hover .ops,
+.card.cursor .ops {
+  opacity: 1;
+}
+
+.card .ops button,
+.group-head .ops button,
+.source-bar button {
+  background: rgba(20, 20, 20, 0.85);
+  color: #ddd;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.card .ops button:disabled,
+.group-head .ops button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* 自動の行: 枠で囲んで中のページも見せる */
+.group {
+  flex-basis: 100%;
+  border: 2px dashed #6b4f1f;
+  border-radius: 8px;
+  padding: 8px;
+  background: #19160f;
+}
+
+.group.cursor {
+  border-color: #c99a3e;
+}
+
+.group-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: #ddc89a;
+  margin-bottom: 8px;
+}
+
+.group-head .label {
+  flex: 1;
+}
+
+.group-head .ops {
+  display: flex;
+  gap: 4px;
+}
+
+.group-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.grid .none,
+.group .none {
+  color: #777;
+  padding: 20px;
+  font-size: 13px;
+}
+
+/* 足す元 */
+.source {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid #2a2a2a;
+}
+
+.source-head {
+  padding: 8px 10px;
+}
+
+.source-head input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0d0d0d;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.source-list {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+  max-height: 28%;
+  overflow: auto;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.source-list li {
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-list li.cursor {
+  background: #2a3a55;
+}
+
+.source-list .author,
+.source-list small {
+  color: #888;
+}
+
+.source-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #ccc;
+}
+
+.source-bar .src-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-grid {
+  flex: 1;
+  min-height: 0;
+}
+
+.card.added {
+  opacity: 0.55;
+}
+
+.card .caption .check {
+  color: #8fd68f;
+}
+
+/* --- 編集画面のドラッグ --- */
+.list-panel.editor {
+  position: relative;
+}
+
+.list-panel.editor.is-dragging,
+.list-panel.editor.is-dragging * {
+  cursor: grabbing !important;
+}
+
+.slot {
+  touch-action: none;
+}
+
+.slot.drop-before > .card {
+  box-shadow: -7px 0 0 -2px #5b8cff;
+}
+
+.slot.drop-after > .card {
+  box-shadow: 7px 0 0 -2px #5b8cff;
+}
+
+.group.drop-before {
+  box-shadow: 0 -5px 0 -1px #5b8cff;
+}
+
+.group.drop-after {
+  box-shadow: 0 5px 0 -1px #5b8cff;
+}
+
+.group-head {
+  cursor: grab;
+}
+
+.group-head .grip {
+  color: #8a7448;
+}
+
+.end-marker {
+  width: var(--card);
+  height: calc(var(--card) * 1.42);
+  border: 2px dashed #5b8cff;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8fb0ff;
+  font-size: 12px;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  width: 90px;
+  border: 2px solid #5b8cff;
+  border-radius: 6px;
+  background: #1d1d1d;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  font-size: 12px;
+  color: #ccc;
+  text-align: center;
+}
+
+.drag-ghost img {
+  display: block;
+  width: 100%;
+}
+
+/* --- 大きなプレビュー --- */
+.preview {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.94);
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: #ccc;
+}
+
+.preview-bar .pos {
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-bar .label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #999;
+}
+
+.preview-bar button {
+  background: #2a2a2a;
+  color: #ddd;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.preview-bar button.primary {
+  background: #2b5fb8;
+  border-color: #3d73d0;
+  color: #fff;
+}
+
+.preview-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.preview img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+
+.preview img.loading {
+  filter: blur(1px);
+  opacity: 0.7;
 }

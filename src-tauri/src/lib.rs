@@ -16,6 +16,8 @@ const DATA_DIR: &str = "data";
 const SETTINGS_FILE: &str = "settings.json";
 const LOG_FILE: &str = "pageboy.log";
 const LIBRARY_DIR: &str = "library";
+/// 複数のフォルダからページを集めて 1 作品にする定義ファイルの拡張子(中身の解釈は TS 側)
+const SET_FILE_SUFFIX: &str = ".set.json";
 
 /// 設定と既定のライブラリを置く場所
 struct Home(PathBuf);
@@ -29,10 +31,18 @@ struct Work {
     modified: Option<u64>,
 }
 
+/// `*.set.json`。パスと中身をそのまま渡し、TS 側で解釈する
+#[derive(Serialize)]
+struct SetFile {
+    path: String,
+    text: String,
+}
+
 #[derive(Serialize)]
 struct Library {
     root: String,
     works: Vec<Work>,
+    sets: Vec<SetFile>,
 }
 
 #[derive(Serialize)]
@@ -71,13 +81,15 @@ fn is_image(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// dir 直下の画像を 1 作品にまとめ、サブフォルダも depth まで再帰的に見る。並べ替えは TS 側で行う
-fn collect_works(dir: &Path, depth: usize, out: &mut Vec<Work>) -> std::io::Result<()> {
+/// dir 直下の画像を 1 作品にまとめ、サブフォルダも depth まで再帰的に見る。並べ替えは TS 側で行う。
+/// `*.set.json` が見つかったら中身ごと sets に集める
+fn collect_works(dir: &Path, depth: usize, out: &mut Vec<Work>, sets: &mut Vec<SetFile>) -> std::io::Result<()> {
     let mut pages = Vec::new();
     let mut subdirs = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with('.') {
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.starts_with('.') {
             continue;
         }
         let path = entry.path();
@@ -86,6 +98,13 @@ fn collect_works(dir: &Path, depth: usize, out: &mut Vec<Work>) -> std::io::Resu
             subdirs.push(path);
         } else if file_type.is_file() && is_image(&path) {
             pages.push(path.to_string_lossy().into_owned());
+        } else if file_type.is_file() && file_name.ends_with(SET_FILE_SUFFIX) {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                sets.push(SetFile {
+                    path: path.to_string_lossy().into_owned(),
+                    text,
+                });
+            }
         }
     }
     if !pages.is_empty() {
@@ -108,7 +127,7 @@ fn collect_works(dir: &Path, depth: usize, out: &mut Vec<Work>) -> std::io::Resu
     if depth < MAX_SCAN_DEPTH {
         // 読めないサブフォルダ(権限なし等)は飛ばす。開いたフォルダ自体が読めないときだけ上へエラーを返す
         for sub in subdirs {
-            let _ = collect_works(&sub, depth + 1, out);
+            let _ = collect_works(&sub, depth + 1, out, sets);
         }
     }
     Ok(())
@@ -130,8 +149,9 @@ fn scan_library(root: String) -> Result<Library, String> {
         return Err(format!("フォルダではありません: {root}"));
     }
     let mut works = Vec::new();
-    collect_works(dir, 0, &mut works).map_err(|e| format!("{root}: {e}"))?;
-    Ok(Library { root, works })
+    let mut sets = Vec::new();
+    collect_works(dir, 0, &mut works, &mut sets).map_err(|e| format!("{root}: {e}"))?;
+    Ok(Library { root, works, sets })
 }
 
 #[tauri::command]
@@ -185,6 +205,32 @@ fn save_settings(home: tauri::State<Home>, settings: serde_json::Value) -> Resul
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// セットの定義(`*.set.json`)を書く。中身の組み立ては TS 側。
+/// 拡張子が違うものと JSON として読めないものは書かない。書きかけで壊れないよう、一時ファイルから置き換える
+#[tauri::command]
+fn write_set_file(path: String, text: String) -> Result<(), String> {
+    if !path.ends_with(SET_FILE_SUFFIX) {
+        return Err(format!("セットの定義ファイルではありません: {path}"));
+    }
+    serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("JSON として読めません: {e}"))?;
+    let p = Path::new(&path);
+    if !p.parent().map(|d| d.is_dir()).unwrap_or(false) {
+        return Err(format!("置き場所のフォルダがありません: {path}"));
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, p).map_err(|e| format!("{path}: {e}"))
+}
+
+/// セットの定義(`*.set.json`)を消す。元の画像フォルダには触れない
+#[tauri::command]
+fn delete_set_file(path: String) -> Result<(), String> {
+    if !path.ends_with(SET_FILE_SUFFIX) {
+        return Err(format!("セットの定義ファイルではありません: {path}"));
+    }
+    std::fs::remove_file(&path).map_err(|e| format!("{path}: {e}"))
+}
+
 /// 起動引数。フォルダのパスが渡されていれば TS 側がそれを開く
 #[tauri::command]
 fn startup_args() -> Vec<String> {
@@ -227,6 +273,8 @@ pub fn run() {
             page_sizes,
             load_settings,
             save_settings,
+            write_set_file,
+            delete_set_file,
             startup_args,
             log_message
         ])

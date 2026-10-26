@@ -9,8 +9,10 @@ interface Props {
   currentIndex: number;
   sortOrder: SortOrder;
   favorites: Record<string, number[]>;
+  hiddenWorks: string[];
   onSelect: (index: number) => void;
   onSortChange: (order: SortOrder) => void;
+  onToggleHidden: (index: number) => void;
   onClose: () => void;
 }
 
@@ -27,18 +29,23 @@ function formatDate(t: number | null): string {
  * 作品一覧。文字で絞り込み、並び順を選び、↑↓ と Enter(またはクリック)で開く。
  * 開いているあいだのキー入力はここで消費し、ビューアの 1 キー操作には渡さない。
  */
-export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelect, onSortChange, onClose }: Props) {
+export function LibraryList({ works, currentIndex, sortOrder, favorites, hiddenWorks, onSelect, onSortChange, onToggleHidden, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [favOnly, setFavOnly] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
+  const hiddenSet = useMemo(() => new Set(hiddenWorks), [hiddenWorks]);
   const rows = useMemo(
     () =>
       works
-        .map((work, index) => ({ work, index }))
-        .filter(({ work }) => matchesQuery(work, query) && (!favOnly || (favorites[work.path]?.length ?? 0) > 0)),
-    [works, query, favOnly, favorites],
+        .map((work, index) => ({ work, index, hidden: hiddenSet.has(work.path) }))
+        .filter(
+          ({ work, hidden }) =>
+            matchesQuery(work, query) && (!favOnly || (favorites[work.path]?.length ?? 0) > 0) && (showHidden || !hidden),
+        ),
+    [works, query, favOnly, favorites, hiddenSet, showHidden],
   );
 
   const [cursor, setCursor] = useState(() => Math.max(0, rows.findIndex((r) => r.index === currentIndex)));
@@ -46,7 +53,7 @@ export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelec
   // 絞り込みが変わったら、いまの作品が残っていればそこ、なければ先頭へ
   useEffect(() => {
     const i = rows.findIndex((r) => r.index === currentIndex);
-    setCursor(i >= 0 ? i : 0);
+    setCursor((c) => (i >= 0 ? i : Math.min(c, Math.max(0, rows.length - 1))));
   }, [rows, currentIndex]);
 
   useEffect(() => {
@@ -88,6 +95,11 @@ export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelec
         if (r) onSelect(r.index);
         break;
       }
+      case "Delete": {
+        const r = rows[cursor];
+        if (r) onToggleHidden(r.index);
+        break;
+      }
       default:
         return; // 文字入力は input に任せる
     }
@@ -126,12 +138,16 @@ export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelec
               </option>
             ))}
           </select>
-          <label class={`fav-filter ${favTotal === 0 ? "disabled" : ""}`}>
+          <label class={`check ${favTotal === 0 ? "disabled" : ""}`}>
             <input type="checkbox" checked={favOnly} disabled={favTotal === 0} onChange={(e) => setFavOnly((e.target as HTMLInputElement).checked)} />
             ♥ のみ
           </label>
+          <label class={`check ${hiddenWorks.length === 0 ? "disabled" : ""}`}>
+            <input type="checkbox" checked={showHidden} disabled={hiddenWorks.length === 0} onChange={(e) => setShowHidden((e.target as HTMLInputElement).checked)} />
+            飛ばした作品も表示{hiddenWorks.length > 0 && `(${hiddenWorks.length})`}
+          </label>
           <span class="count">
-            {rows.length} / {works.length} 作品
+            {rows.length} / {works.length}
           </span>
           <button class="close" onClick={onClose} title="閉じる (Esc)">
             ×
@@ -143,13 +159,17 @@ export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelec
             return (
               <li
                 key={r.work.path}
-                class={`${i === cursor ? "cursor" : ""} ${r.index === currentIndex ? "current" : ""}`}
+                class={`${i === cursor ? "cursor" : ""} ${r.index === currentIndex ? "current" : ""} ${r.hidden ? "hidden" : ""}`}
                 onClick={() => onSelect(r.index)}
                 onMouseMove={() => setCursor(i)}
               >
                 <span class="date">{formatDate(r.work.date)}</span>
                 <span class="author">{r.work.author ?? ""}</span>
-                <span class="title">{r.work.name}</span>
+                <span class="title">
+                  {r.work.setFile && <span class="tag">セット</span>}
+                  {r.work.name}
+                  {r.hidden && <em> 飛ばし中</em>}
+                </span>
                 <span class="pages">{r.work.pages.length}p</span>
                 <span class="favs">{favs > 0 ? `♥${favs}` : ""}</span>
               </li>
@@ -157,7 +177,7 @@ export function LibraryList({ works, currentIndex, sortOrder, favorites, onSelec
           })}
           {rows.length === 0 && <li class="none">該当する作品がありません</li>}
         </ul>
-        <div class="list-foot">↑↓ 選ぶ　Enter 開く　Esc 閉じる　　読んでいる位置から続きます。先頭から読むには開いてから Home</div>
+        <div class="list-foot">↑↓ 選ぶ　Enter 開く　Delete 飛ばす / 戻す　Esc 閉じる　　読んでいた位置から続きます。先頭から読むには開いてから Home</div>
       </div>
     </div>
   );
