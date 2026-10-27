@@ -1,3 +1,4 @@
+import type { Action } from "../core/keymap";
 import type { ViewMode } from "../core/settings";
 import type { FolderMode } from "../core/types";
 
@@ -11,6 +12,10 @@ interface Props {
   position: string;
   playing: boolean;
   intervalMs: number;
+  /** なめらかに流しているか */
+  smooth: boolean;
+  /** なめらか送りで画面 1 つぶん流す時間 */
+  smoothScreenMs: number;
   zoom: number;
   mode: FolderMode;
   /** true ならライブラリ全体からランダムに進んでいる(mode より優先) */
@@ -26,9 +31,13 @@ interface Props {
   message: string | null;
   onHelp: () => void;
   onList: () => void;
+  /** 操作のキーの名前(付け替えを反映)。キーがなければ null */
+  keyName: (action: Action) => string | null;
 }
 
 export function Hud(p: Props) {
+  const k = (a: Action) => p.keyName(a);
+  const withKey = (text: string, a: Action) => (k(a) ? `${text} (${k(a)})` : text);
   const order = p.libraryRandom ? "🔀 全体ランダム" : p.mode === "random" ? "🔀 ランダム" : `→ 順番(${p.sortLabel})`;
   return (
     <>
@@ -36,7 +45,7 @@ export function Hud(p: Props) {
       <div class={`corner ${p.visible ? "visible" : ""}`}>
         <button
           class="corner-button"
-          title="作品一覧 (G)"
+          title={withKey("作品一覧", "open-list")}
           onClick={(e) => {
             e.stopPropagation();
             p.onList();
@@ -46,7 +55,7 @@ export function Hud(p: Props) {
         </button>
         <button
           class="corner-button"
-          title="操作一覧 (H)"
+          title={withKey("操作一覧", "toggle-help")}
           onClick={(e) => {
             e.stopPropagation();
             p.onHelp();
@@ -56,7 +65,7 @@ export function Hud(p: Props) {
         </button>
       </div>
       <div class={`hud ${p.visible ? "visible" : ""}`}>
-        <span class={`heart ${p.favorite ? "on" : ""}`} title={p.favorite ? "お気に入り (S で外す)" : "S でお気に入りに"}>
+        <span class={`heart ${p.favorite ? "on" : ""}`} title={withKey(p.favorite ? "お気に入りを外す" : "お気に入りにする", "toggle-favorite")}>
           {p.favorite ? "♥" : "♡"}
           {p.favoriteCount > 0 && <small>{p.favoriteCount}</small>}
         </span>
@@ -68,11 +77,13 @@ export function Hud(p: Props) {
         {p.message && <span class="msg">{p.message}</span>}
         <span>{p.page + 1} / {p.pageCount}</span>
         <span>▾ {p.position}</span>
-        <span>{p.playing ? "▶" : "❚❚"} {(p.intervalMs / 1000).toFixed(1)}s</span>
+        <span title={p.smooth ? "なめらか: 画面 1 つぶん流す時間" : "段送り: 次へ送るまでの時間"}>
+          {p.playing ? "▶" : "❚❚"} {p.smooth ? `〰 ${(p.smoothScreenMs / 1000).toFixed(1)}s/画面` : `${(p.intervalMs / 1000).toFixed(1)}s`}
+        </span>
         <span>×{p.zoom.toFixed(2)}</span>
         <span>{p.viewMode === "strip" ? "⇣ 連続" : "⇩ ページ"}</span>
         <span>{order}</span>
-        <span class="hint">G 一覧 / H 操作</span>
+        <span class="hint">{[k("open-list") && `${k("open-list")} 一覧`, k("toggle-help") && `${k("toggle-help")} 操作`].filter(Boolean).join(" / ")}</span>
       </div>
     </>
   );

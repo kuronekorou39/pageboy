@@ -173,3 +173,94 @@ export function pageSteps(layout: StripLayout, page: number, viewportHeight: num
   if (steps.length === 0) push(scrollForPage(layout, page, viewportHeight));
   return steps;
 }
+
+/** 仮想ページの左端(画面 px)。画面より狭ければ中央、広ければ panX(0 = 左端 … 1 = 右端)ぶんずらす */
+export function pageLeft(width: number, viewportWidth: number, panX: number): number {
+  return width <= viewportWidth ? (viewportWidth - width) / 2 : -(width - viewportWidth) * panX;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MinimapView {
+  /** 帯の画面 px → 全体図の px */
+  scale: number;
+  /** 全体図の大きさ(全体図の px) */
+  width: number;
+  height: number;
+  /** 全体図の上端に来る帯の位置(帯の画面 px) */
+  top: number;
+  /** 全体図に入る仮想ページの添字 */
+  indices: number[];
+  /** 各仮想ページの位置(全体図の px。帯の先頭が原点。top ぶんずらして描く) */
+  boxes: Rect[];
+  /** いま画面に映っている範囲(boxes と同じ座標) */
+  view: Rect;
+}
+
+/**
+ * 全体図: 作品の帯全体を幅 maxWidth に縮めて並べ、いま映っている範囲を真ん中に置く。
+ * 高さ maxHeight に入りきらない分は切る(先頭と末尾では端に寄せる)。
+ */
+export function minimapView(layout: StripLayout, y: number, viewport: Size, panX: number, maxWidth: number, maxHeight: number): MinimapView | null {
+  const n = layout.tops.length;
+  if (n === 0) return null;
+  const lefts = layout.widths.map((w) => pageLeft(w, viewport.width, panX));
+  const x0 = Math.min(0, ...lefts);
+  const x1 = Math.max(viewport.width, ...lefts.map((l, i) => l + layout.widths[i]!));
+  const scale = maxWidth / (x1 - x0);
+  const height = Math.min(maxHeight, layout.total * scale);
+  const windowH = height / scale;
+  const center = y + viewport.height / 2;
+  const top = Math.min(Math.max(0, center - windowH / 2), Math.max(0, layout.total - windowH));
+  const indices: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = layout.tops[i]!;
+    if (t < top + windowH && t + layout.heights[i]! > top) indices.push(i);
+  }
+  return {
+    scale,
+    width: maxWidth,
+    height,
+    top,
+    indices,
+    boxes: indices.map((i) => ({ x: (lefts[i]! - x0) * scale, y: layout.tops[i]! * scale, width: layout.widths[i]! * scale, height: layout.heights[i]! * scale })),
+    view: { x: (0 - x0) * scale, y: y * scale, width: viewport.width * scale, height: viewport.height * scale },
+  };
+}
+
+export interface ChainPart {
+  layout: StripLayout;
+  /** この作品の 1 ページ目が、つないだ画像の並びの何番目か */
+  pageBase: number;
+}
+
+export interface Chain {
+  /** つないだ帯。VirtualPage.page は、つないだ画像の並びの添字 */
+  layout: StripLayout;
+  /** 各作品の帯の上端(つないだ帯の座標) */
+  starts: number[];
+}
+
+/** いくつかの作品の帯を、間に gap を空けて縦に 1 本につなぐ(作品の境目をまたいで流すため) */
+export function chainLayouts(parts: ChainPart[], gap: number): Chain {
+  const out: StripLayout = { pages: [], tops: [], heights: [], widths: [], total: 0 };
+  const starts: number[] = [];
+  let y = 0;
+  for (const { layout, pageBase } of parts) {
+    starts.push(y);
+    layout.pages.forEach((p, i) => {
+      out.pages.push({ ...p, page: p.page + pageBase });
+      out.tops.push(y + layout.tops[i]!);
+      out.heights.push(layout.heights[i]!);
+      out.widths.push(layout.widths[i]!);
+    });
+    y += layout.total + gap;
+  }
+  out.total = parts.length === 0 ? 0 : y - gap;
+  return { layout: out, starts };
+}

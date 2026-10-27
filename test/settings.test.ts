@@ -8,6 +8,7 @@ import {
   favoriteCount,
   isFavorite,
   parseSettings,
+  toggleMotion,
   slower,
   isHiddenPage,
   isHiddenWork,
@@ -15,6 +16,7 @@ import {
   toggleHiddenPage,
   toggleHiddenWork,
   zoomIn,
+  nextDirection,
 } from "../src/core/settings";
 
 describe("parseSettings", () => {
@@ -103,5 +105,39 @@ describe("飛ばすページ・作品と見開き分割", () => {
     s = toggleHiddenWork(s, "/w");
     expect(isHiddenWork(s, "/w")).toBe(true);
     expect(isHiddenWork(toggleHiddenWork(s, "/w"), "/w")).toBe(false);
+  });
+});
+
+describe("全体図とキーの付け替え", () => {
+  it("showMinimap は true のときだけ入、keys は知らない操作を捨てる", () => {
+    const s = parseSettings({ showMinimap: true, keys: { "toggle-play": [" ", "q"], nope: ["x"] } });
+    expect(s.showMinimap).toBe(true);
+    expect(s.keys).toEqual({ "toggle-play": [" ", "q"] });
+    expect(parseSettings({}).showMinimap).toBe(false);
+    expect(parseSettings({}).keys).toEqual({});
+  });
+});
+
+describe("送り方(段送り / なめらか)", () => {
+  it("全体で 1 つ。既定は段送り。作品ごとの古い指定は読み捨てる", () => {
+    expect(DEFAULT_SETTINGS.motion).toBe("step");
+    expect(toggleMotion("step")).toBe("smooth");
+    expect(toggleMotion("smooth")).toBe("step");
+    const s2 = parseSettings({ motion: "smooth", folders: { "/a": { mode: "sequential", lastPage: 0, motion: "smooth" } }, smoothScreenMs: 1 });
+    expect(s2.motion).toBe("smooth");
+    expect(s2.folders["/a"]).toEqual({ mode: "sequential", lastPage: 0 });
+    expect(parseSettings({ motion: "x" }).motion).toBe("step");
+    expect(s2.smoothScreenMs).toBe(500);
+  });
+});
+
+describe("送る向き", () => {
+  it("下 → 左 → 右 → 下。既定は下、知らない値も下", () => {
+    expect(DEFAULT_SETTINGS.direction).toBe("down");
+    expect(nextDirection("down")).toBe("left");
+    expect(nextDirection("left")).toBe("right");
+    expect(nextDirection("right")).toBe("down");
+    expect(parseSettings({ direction: "left" }).direction).toBe("left");
+    expect(parseSettings({ direction: "up" }).direction).toBe("down");
   });
 });

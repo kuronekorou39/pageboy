@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  chainLayouts,
   clampScroll,
   isSpread,
   layoutStrip,
   maxScroll,
+  minimapView,
+  pageLeft,
   pageAtScroll,
   pageSteps,
   rescaleScroll,
@@ -132,5 +135,52 @@ describe("rescaleScroll", () => {
     const y = strip.tops[1]! + strip.heights[1]! * 0.5;
     const y2 = rescaleScroll(strip, zoomed, y, V);
     expect(y2).toBeCloseTo(zoomed.tops[1]! + zoomed.heights[1]! * 0.5);
+  });
+});
+
+describe("minimapView(全体図)", () => {
+  const vp = { width: 1920, height: V };
+  it("帯全体を幅に合わせて縮め、入りきれば全部並べる", () => {
+    const m = minimapView(strip, 0, vp, 0.5, 192, 10_000)!;
+    expect(m.scale).toBeCloseTo(0.1);
+    expect(m.indices).toEqual([0, 1, 2]);
+    expect(m.height).toBeCloseTo(strip.total * 0.1);
+    expect(m.top).toBe(0);
+    expect(m.boxes[1]!.y).toBeCloseTo(strip.tops[1]! * 0.1);
+    expect(m.view).toEqual({ x: 0, y: 0, width: 192, height: V * 0.1 });
+  });
+  it("入りきらなければ、映っている範囲を真ん中にして前後を切る", () => {
+    const y = strip.tops[1]! + 500;
+    const m = minimapView(strip, y, vp, 0.5, 192, 300)!; // 帯 3000px ぶんだけ入る
+    expect(m.height).toBe(300);
+    expect(m.top).toBeCloseTo(y + V / 2 - 1500);
+    expect(m.view.y - m.top * m.scale + m.view.height / 2).toBeCloseTo(150);
+    expect(m.indices).toEqual([0, 1, 2].filter((i) => strip.tops[i]! < m.top + 3000 && strip.tops[i]! + strip.heights[i]! > m.top));
+  });
+  it("先頭と末尾では端に寄せる", () => {
+    expect(minimapView(strip, 0, vp, 0.5, 192, 300)!.top).toBe(0);
+    expect(minimapView(strip, maxScroll(strip, V), vp, 0.5, 192, 300)!.top).toBeCloseTo(strip.total - 3000);
+  });
+  it("拡大中は横にずらした位置が映る範囲になる", () => {
+    const zoomed = layoutStrip(virtualPages(sizes, { splitSpreads: true }), 1920, 2, 16);
+    const m = minimapView(zoomed, 0, vp, 1, 192, 10_000)!; // 右端に寄せている
+    expect(m.scale).toBeCloseTo(0.05);
+    expect(m.view.x).toBeCloseTo(96);
+    expect(m.view.width).toBeCloseTo(96);
+    expect(pageLeft(3840, 1920, 1)).toBe(-1920);
+    expect(pageLeft(960, 1920, 0)).toBe(480);
+  });
+});
+
+describe("chainLayouts(作品をつなぐ)", () => {
+  it("間に gap を空けて縦につなぎ、ページ番号は pageBase だけずらす", () => {
+    const a = noSplit([page, page]);
+    const b = noSplit([page]);
+    const c = chainLayouts([{ layout: a, pageBase: 0 }, { layout: b, pageBase: 2 }], 64);
+    expect(c.starts).toEqual([0, a.total + 64]);
+    expect(c.layout.pages.map((p) => p.page)).toEqual([0, 1, 2]);
+    expect(c.layout.tops[2]).toBe(a.total + 64);
+    expect(c.layout.total).toBe(a.total + 64 + b.total);
+    expect(chainLayouts([], 64).layout.total).toBe(0);
   });
 });

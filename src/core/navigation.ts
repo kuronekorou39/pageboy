@@ -40,12 +40,14 @@ function isVisibleWork(ctx: NavContext, index: number): boolean {
   return !!w && !ctx.isHiddenWork(w) && nextVisiblePage(ctx, w, -1) >= 0;
 }
 
-function nextVisibleWork(ctx: NavContext, from: number): number {
+/** from より後ろで最初に見せる作品。なければ -1 */
+export function nextVisibleWork(ctx: NavContext, from: number): number {
   for (let i = from + 1; i < ctx.library.works.length; i++) if (isVisibleWork(ctx, i)) return i;
   return -1;
 }
 
-function prevVisibleWork(ctx: NavContext, from: number): number {
+/** from より前で最後に見せる作品。なければ -1 */
+export function prevVisibleWork(ctx: NavContext, from: number): number {
   for (let i = from - 1; i >= 0; i--) if (isVisibleWork(ctx, i)) return i;
   return -1;
 }
