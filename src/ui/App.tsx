@@ -656,9 +656,10 @@ export function App() {
   const selectWork = useCallback(
     (index: number) => {
       const w = library?.works[index];
-      if (!w) return;
-      const page = Math.min(folderState(settingsRef.current, w.path).lastPage, w.pages.length - 1);
-      go({ work: index, page, step: 0 });
+      const n = navRef.current;
+      if (!w || !n) return;
+      // 一覧から選んだら先頭から(飛ばしたページは抜かす)。続きから読むのは起動したときだけ
+      go(firstPage(n, { work: index, page: 0, step: 0 }));
       setListOpen(false);
     },
     [library, go],
